@@ -1,6 +1,7 @@
 name: CI/CD
 
-# Quality gate on every push and PR; deploy to Cloudflare when main is green.
+# Quality gate on every push and PR. Deploys are manual: run `npm run deploy`
+# locally, or start this workflow by hand on main.
 on:
   push:
     branches: [main]
@@ -45,8 +46,7 @@ jobs:
   deploy:
     name: Deploy to Cloudflare
     needs: quality
-    # Only deploy real pushes to main - never PRs or forks.
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
