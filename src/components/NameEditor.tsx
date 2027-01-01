@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { getPlayerSecret } from "@/lib/identity";
 import { renamePlayer, usePlayer } from "@/lib/use-player";
 
@@ -12,12 +12,11 @@ export function NameEditor({ onChange }: { onChange?: (name: string) => void }) 
   const player = usePlayer();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
-  const syncedRef = useRef(false);
   const inputId = useId();
 
   useEffect(() => {
-    if (syncedRef.current || synced) return;
-    syncedRef.current = true;
+    // The player is empty while the server-rendered page hydrates.
+    if (!player.id || synced) return;
     synced = true;
     fetch("/api/profile", {
       method: "POST",
