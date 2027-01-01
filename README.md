@@ -220,9 +220,10 @@ npm run typecheck      # tsc for the app + the Worker (separate type worlds)
 ```
 
 Every push and PR runs **typecheck → tests → build** via GitHub Actions
-([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). When `main` is green it
-deploys the Worker, then deploys the Pages proxy. Add these
-repo settings for the deploy job:
+([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Deploys are manual: run
+`npm run deploy` for the Worker, then `npx wrangler pages deploy --branch main` in
+`proxy/`. To deploy from GitHub instead, start the workflow by hand on `main` after
+adding these repo settings:
 
 - **Secrets** - `CLOUDFLARE_API_TOKEN` (Workers and Pages edit), `CLOUDFLARE_ACCOUNT_ID`
 - **Variables** - `NEXT_PUBLIC_SITE_URL` (and optionally the AdSense vars)
