@@ -8,7 +8,7 @@ import {
   getProfile,
   listCustomGames,
   saveCustomGame,
-  toggleFavorite,
+  setFavorite,
   upsertProfile,
   type LibraryEnv,
 } from "./library";
@@ -155,6 +155,16 @@ describe("durableDatabase", () => {
 });
 
 describe("library queries on the durable store", () => {
+  it("saves only games built on a known base, with at most six short rules", async () => {
+    const { env } = setup();
+    const game = { name: "Big", baseGame: "crazyeights", ruleTexts: Array<string>(9).fill("x".repeat(5000)), explanation: "" };
+    await expect(saveCustomGame(env, { ...game, baseGame: "not-a-game" })).resolves.toMatchObject({ ok: false });
+    await expect(saveCustomGame(env, game)).resolves.toMatchObject({ ok: true });
+    const [saved, ...rest] = await listCustomGames(env);
+    expect(rest).toEqual([]);
+    expect(saved.ruleTexts).toEqual(Array(6).fill("x".repeat(200)));
+  });
+
   it("covers the save → list → favorite → profile → plays flow", async () => {
     const { env } = setup();
     await expect(authorizeWrite(env, "p1", "s3cret")).resolves.toEqual({ status: "ok" });
@@ -176,13 +186,14 @@ describe("library queries on the durable store", () => {
     expect(game).toMatchObject({ title: "Twos Wild", ruleTexts: ["Twos are wild"], plays: 2, creatorId: "p1", creatorName: "Ada" });
     await expect(getCustomGame(env, "nope")).resolves.toBeNull();
 
-    await expect(toggleFavorite(env, "p2", older.slug)).resolves.toEqual({ favorited: true });
+    await expect(setFavorite(env, "p2", older.slug)).resolves.toEqual({ favorited: true });
+    await expect(setFavorite(env, "p2", older.slug, true)).resolves.toEqual({ favorited: true });
     await expect(favoriteSlugs(env, "p2")).resolves.toEqual([older.slug]);
     await upsertProfile(env, "p2", "Grace");
     const fan = await getProfile(env, "p2");
     expect(fan?.name).toBe("Grace");
     expect(fan?.favorites.map((g) => g.slug)).toEqual([older.slug]);
-    await expect(toggleFavorite(env, "p2", older.slug)).resolves.toEqual({ favorited: false });
+    await expect(setFavorite(env, "p2", older.slug)).resolves.toEqual({ favorited: false });
     await expect(favoriteSlugs(env, "p2")).resolves.toEqual([]);
 
     const creator = await getProfile(env, "p1");

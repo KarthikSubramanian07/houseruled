@@ -48,6 +48,7 @@ export function InventGame() {
   async function save() {
     if (!game) return;
     setSaving(true);
+    setError(null);
     try {
       const me = getPlayer();
       const res = await fetch("/api/games", {
@@ -55,8 +56,11 @@ export function InventGame() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...game, creatorId: me.id, creatorName: me.name, secret: getPlayerSecret() }),
       });
-      const data = (await res.json()) as { ok: boolean; slug?: string };
+      const data = (await res.json()) as { ok: boolean; slug?: string; error?: string };
       if (data.ok && data.slug) setSavedSlug(data.slug);
+      else setError(data.error ?? "Couldn't save that game.");
+    } catch {
+      setError("Couldn't save that game.");
     } finally {
       setSaving(false);
     }

@@ -12,6 +12,7 @@ const config = [
       ".wrangler/**",
       "node_modules/**",
       "coverage/**",
+      ".github/**", // vendored tooling
       "cloudflare-env.d.ts",
       "next-env.d.ts",
     ],

@@ -42,7 +42,8 @@ export function GameTable({
     <div className="relative mx-auto flex w-full max-w-4xl flex-col gap-6">
       {/* Quick rules reference - always one tap away, tucked top-right without
           crowding the opponents row on narrow screens. */}
-      <div className="-mb-4 flex justify-end">
+      <div className="-mb-4 flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+        {isHost && !view.status.over && <EndGame onEnd={onBackToLobby} />}
         <HowToPlay type={view.type} name={gameName} />
       </div>
 
@@ -115,6 +116,25 @@ export function GameTable({
           onBackToLobby={onBackToLobby}
         />
       )}
+    </div>
+  );
+}
+
+/** Host's way out of a game that can't be finished, e.g. when a player has left. */
+function EndGame({ onEnd }: { onEnd: () => void }) {
+  const [asking, setAsking] = useState(false);
+  if (!asking) {
+    return (
+      <button type="button" onClick={() => setAsking(true)} className="min-h-6 text-xs text-cream/80 transition-colors hover:text-brass">
+        End game
+      </button>
+    );
+  }
+  return (
+    <div role="group" aria-label="End this game" className="flex items-center gap-3 text-xs">
+      <span className="text-cream/80">End it for everyone?</span>
+      <button type="button" onClick={onEnd} className="min-h-6 text-brass hover:text-brass-bright">Yes, end it</button>
+      <button type="button" autoFocus onClick={() => setAsking(false)} className="min-h-6 text-cream/80 hover:text-cream">Keep playing</button>
     </div>
   );
 }
@@ -637,7 +657,7 @@ function Hand({ view, onAction }: { view: GameView; onAction: (a: Action) => voi
       </div>
       {wild && (
         <div className="flex flex-col items-center gap-2 rounded-xl border border-brass/30 bg-felt-dark/60 p-3">
-          <span className="text-sm text-cream/80">Declare a suit for your 8:</span>
+          <span className="text-sm text-cream/80">Declare a suit for your wild card:</span>
           <div className="flex gap-2">
             {SUITS.map((s) => (
               <button

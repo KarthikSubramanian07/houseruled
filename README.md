@@ -219,7 +219,7 @@ npm run test:coverage  # with coverage
 npm run typecheck      # tsc for the app + the Worker (separate type worlds)
 ```
 
-Every push and PR runs **typecheck → tests → build** via GitHub Actions
+Every push and PR runs **lint → typecheck → tests → Worker build** via GitHub Actions
 ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Deploys are manual: run
 `npm run deploy` for the Worker, then `npx wrangler pages deploy --branch main` in
 `proxy/`. To deploy from GitHub instead, start the workflow by hand on `main` after
@@ -287,6 +287,10 @@ design-heavy React UI - nothing here is compute-bound, and the AI rules engine
 (Phase 3) is inherently JSON-shaped, so TypeScript keeps it all in one language
 with no WASM boundary. If a hot path ever appears, the deterministic rule engine
 is the one piece worth revisiting in Rust.*
+
+## License
+
+[MIT](LICENSE)
 
 ---
 

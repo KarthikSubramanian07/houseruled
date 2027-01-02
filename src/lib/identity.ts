@@ -5,6 +5,7 @@
 
 import type { Player } from "./types";
 import { randomPlayerName } from "./names";
+import { readStored, writeStored } from "./storage";
 
 const ID_KEY = "houseruled.player.id";
 const NAME_KEY = "houseruled.player.name";
@@ -22,6 +23,11 @@ function makeId(): string {
   return "p_" + Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 
+/** An unguessable value this browser can later use to prove who it is. */
+export function makeSecret(): string {
+  return makeId() + makeId();
+}
+
 /** Read (or lazily create) this browser's player identity. Client-only. */
 export function getPlayer(): Player {
   if (typeof window === "undefined") {
@@ -29,40 +35,16 @@ export function getPlayer(): Player {
     return { id: "ssr", name: "Player" };
   }
 
-  // Storage can be disabled/blocked (locked-down Safari, private embeds, quota).
-  // Never let that crash the table - fall back to an in-memory identity.
-  let store: Storage | null = null;
-  try {
-    store = window.localStorage;
-  } catch {
-    store = null;
-  }
-
-  const read = (key: string): string | null => {
-    try {
-      return store?.getItem(key) ?? null;
-    } catch {
-      return null;
-    }
-  };
-  const write = (key: string, value: string): void => {
-    try {
-      store?.setItem(key, value);
-    } catch {
-      // Ignore - identity just won't persist across reloads this session.
-    }
-  };
-
-  let id = read(ID_KEY);
+  let id = readStored(ID_KEY);
   if (!id) {
     id = makeId();
-    write(ID_KEY, id);
+    writeStored(ID_KEY, id);
   }
 
-  let name = read(NAME_KEY);
+  let name = readStored(NAME_KEY);
   if (!name) {
     name = randomPlayerName();
-    write(NAME_KEY, name);
+    writeStored(NAME_KEY, name);
   }
 
   return { id, name };
@@ -76,29 +58,18 @@ export function getPlayer(): Player {
  */
 export function getPlayerSecret(): string {
   if (typeof window === "undefined") return "";
-  try {
-    const store = window.localStorage;
-    let secret = store.getItem(SECRET_KEY);
-    if (!secret) {
-      secret = makeId() + makeId();
-      store.setItem(SECRET_KEY, secret);
-    }
-    return secret;
-  } catch {
-    return ""; // storage blocked → no secret; server falls back to unauthenticated
+  let secret = readStored(SECRET_KEY);
+  if (!secret) {
+    secret = makeSecret();
+    writeStored(SECRET_KEY, secret);
   }
+  return secret;
 }
 
 /** Rename the local player. Returns the trimmed name actually stored. */
 export function setPlayerName(name: string): string {
   const trimmed = name.trim().slice(0, 24);
   const finalName = trimmed.length > 0 ? trimmed : randomPlayerName();
-  if (typeof window !== "undefined") {
-    try {
-      window.localStorage.setItem(NAME_KEY, finalName);
-    } catch {
-      // Ignore - won't persist, but the session still uses it.
-    }
-  }
+  if (typeof window !== "undefined") writeStored(NAME_KEY, finalName);
   return finalName;
 }

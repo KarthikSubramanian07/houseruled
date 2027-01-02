@@ -1,7 +1,26 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { getPlayer, getPlayerSecret } from "@/lib/identity";
+
+/** The viewer's favorited slugs, or null until they are known. */
+export function useFavorites(): Set<string> | null {
+  const [favorites, setFavorites] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const show = (slugs: string[]) => {
+      if (!cancelled) setFavorites(new Set(slugs));
+    };
+    fetch(`/api/games?${new URLSearchParams({ user: getPlayer().id })}`)
+      .then((r) => r.json())
+      .then((d: { favorites?: string[] }) => show(d.favorites ?? []))
+      .catch(() => show([]));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return favorites;
+}
 
 /** Heart toggle for a custom game. Optimistic; persists to the player's favorites. */
 export function FavoriteButton({ slug, initial = false, size = "md" }: { slug: string; initial?: boolean; size?: "sm" | "md" }) {
@@ -19,7 +38,7 @@ export function FavoriteButton({ slug, initial = false, size = "md" }: { slug: s
       const res = await fetch(`/api/games/${slug}/favorite`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ userId: getPlayer().id, secret: getPlayerSecret() }),
+        body: JSON.stringify({ userId: getPlayer().id, secret: getPlayerSecret(), favorited: next }),
       });
       const data = (await res.json()) as { ok: boolean; favorited?: boolean };
       if (!res.ok || !data.ok) {

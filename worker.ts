@@ -29,7 +29,7 @@ interface WorkerEnv {
   [key: string]: unknown;
 }
 
-export default {
+const worker = {
   async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const match = url.pathname.match(ROOM_PATH);
@@ -58,3 +58,5 @@ export default {
     return handleAgentRequest(request, appEnv, (req) => openNextHandler.fetch(req, appEnv, ctx), SITE_URL);
   },
 };
+
+export default worker;

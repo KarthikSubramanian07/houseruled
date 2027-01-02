@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { crazyeights } from "./crazyeights";
 import { makeRng } from "../rng";
-import type { Suit } from "../cards";
+import { validateAIRule } from "../airules";
+import type { Card, Suit } from "../cards";
 import type { SeatInfo } from "../types";
 
 const mk = (n: number): SeatInfo[] =>
@@ -66,6 +67,37 @@ describe("crazyeights", () => {
         expect(crazyeights.status(s).winners.length).toBeGreaterThan(0);
       }
     }
+  });
+
+  it("asks for a suit when a wild two is stacked onto a draw penalty", () => {
+    const wildTwos = validateAIRule({ trigger: "card_played", match: { rank: 2 }, effects: [{ kind: "wild" }] }, "twos are wild")!;
+    const s = {
+      ...crazyeights.init(mk(2), ["ce8-twos-draw-two", "ce8-stack-twos"], 1),
+      aiRules: [wildTwos],
+      mustDraw: 2,
+      hands: [[{ r: 2, s: "S" }, { r: 5, s: "C" }], [{ r: 9, s: "D" }]] as Card[][],
+    };
+    const stack = crazyeights.legalActions(s, "a").find((a) => a.type === "play");
+    expect(stack).toMatchObject({ card: { r: 2, s: "S" }, wild: true });
+    const r = crazyeights.apply(s, "a", { ...stack!, suit: "D" });
+    expect(r.ok).toBe(true);
+    expect(r.state.mustDraw).toBe(4);
+    expect(r.state.currentSuit).toBe("D");
+  });
+
+  it("refuses a draw while the player can play, and a second draw in one turn", () => {
+    const s = {
+      ...crazyeights.init(mk(2), [], 1),
+      discard: [{ r: 9, s: "H" }] as Card[],
+      currentSuit: "H" as Suit,
+      draw: [{ r: 3, s: "S" }, { r: 8, s: "C" }] as Card[],
+      hands: [[{ r: 4, s: "H" }], [{ r: 9, s: "D" }]] as Card[][],
+    };
+    expect(crazyeights.apply(s, "a", { type: "draw" }).ok).toBe(false);
+    const stuck = { ...s, hands: [[{ r: 4, s: "C" }], s.hands[1]] as Card[][] };
+    const first = crazyeights.apply(stuck, "a", { type: "draw" });
+    expect(first.ok).toBe(true);
+    expect(crazyeights.apply(first.state, "a", { type: "draw" }).ok).toBe(false);
   });
 
   it("only reveals the viewer's own hand", () => {

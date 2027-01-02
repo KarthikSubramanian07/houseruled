@@ -163,6 +163,8 @@ export const gofish: GameDefinition<GoFishState> = {
         hands[next] = r.hand;
         if (r.drew) log = push(log, `${state.players[next].name} draws to stay in.`);
       }
+    } else if (!canAsk(hands, seat)) {
+      // Another turn, but nobody to ask: settled below.
     } else if (hands[seat].length === 0 && pool.length > 0) {
       // Asker earned another turn but emptied their hand - refill one.
       hands[seat].push(pool[0]);
@@ -172,6 +174,30 @@ export const gofish: GameDefinition<GoFishState> = {
       const r = passTurn(state.players.length, hands, pool, state.turn);
       over = r.over;
       if (!r.over) { next = r.turn; pool = r.pool; hands[next] = r.hand; }
+    }
+
+    // With every opponent empty-handed there is no legal ask, so the player draws
+    // from the pool and the turn passes. Each pass shrinks the pool, and once it
+    // is empty every rank has been booked.
+    while (!over && !canAsk(hands, next)) {
+      if (pool.length === 0) {
+        over = true;
+        break;
+      }
+      const kept = extractBooks([...hands[next], pool[0]], books[next]);
+      hands[next] = kept.hand;
+      books[next] = kept.books;
+      pool = pool.slice(1);
+      log = push(log, `${state.players[next].name} has nobody to ask and draws a card.`);
+      const r = passTurn(state.players.length, hands, pool, next);
+      if (r.over) {
+        over = true;
+      } else {
+        next = r.turn;
+        pool = r.pool;
+        hands[next] = r.hand;
+        if (r.drew) log = push(log, `${state.players[next].name} draws to stay in.`);
+      }
     }
 
     if (over) {
@@ -220,6 +246,11 @@ export const gofish: GameDefinition<GoFishState> = {
 
 function sortHand(hand: Card[]): Card[] {
   return [...hand].sort((a, b) => a.r - b.r || a.s.localeCompare(b.s));
+}
+
+/** Whether anyone other than `seat` holds cards, so `seat` has someone to ask. */
+function canAsk(hands: Card[][], seat: number): boolean {
+  return hands.some((h, i) => i !== seat && h.length > 0);
 }
 
 function passTurn(

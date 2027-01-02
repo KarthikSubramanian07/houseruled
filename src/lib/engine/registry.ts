@@ -45,10 +45,6 @@ export const GAME_CATALOG: GameMeta[] = LIST.map((g) => ({
   maxPlayers: g.maxPlayers,
 }));
 
-export function getGame(type: string): GameDefinition | undefined {
-  return GAMES[type];
-}
-
 // ── Opaque helpers the DO calls (state is `unknown` on its side) ──────────────
 
 export function initGame(type: string, players: SeatInfo[], rules: string[], seed: number): unknown {

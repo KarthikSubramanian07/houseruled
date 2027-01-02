@@ -7,7 +7,7 @@
 
 import { standardDeck, shuffle, type Card, type Rank, RANK_LABEL } from "../cards";
 import { makeRng } from "../rng";
-import type { ApplyResult, GameDefinition, GameStatus, GameView, PlayerId, SeatInfo } from "../types";
+import type { ApplyResult, GameDefinition, GameStatus, GameView, SeatInfo } from "../types";
 
 const RANKS: Rank[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 

@@ -36,7 +36,6 @@ interface PitchState {
 function push(log: string[], line: string): string[] {
   return [...log, line].slice(-10);
 }
-const SUIT: Record<Suit, string> = { S: "♠", H: "♥", D: "♦", C: "♣" };
 
 function tally(state: PitchState, bidAmount: number): { scores: number[]; breakdown: string } {
   const trump = state.trump!;

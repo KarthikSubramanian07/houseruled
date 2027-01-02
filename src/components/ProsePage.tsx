@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { SiteHeader } from "./SiteHeader";
 import { SiteFooter } from "./SiteFooter";
+import { sharedPageMetadata } from "@/lib/page-metadata";
 import type { Block, SiteDoc } from "@/agent/content";
 
 // Renders a SiteDoc (src/agent/content.ts) as a page. The same doc is served as
@@ -87,10 +88,10 @@ export function ProsePage({ doc }: { doc: SiteDoc }) {
 /** Page metadata derived from the doc, so title/description match the Markdown. */
 export function proseMetadata(doc: SiteDoc): Metadata {
   // The layout's template appends " · Houseruled"; skip it when the brand is already there.
+  const shared = sharedPageMetadata(doc.path, doc.title, doc.description);
   return {
+    ...shared,
     title: doc.title.includes("Houseruled") ? { absolute: doc.title } : doc.title,
-    description: doc.description,
     alternates: { canonical: doc.path, types: { "text/markdown": `${doc.path}.md` } },
-    openGraph: { title: `${doc.title} · Houseruled`, description: doc.description, url: doc.path },
   };
 }

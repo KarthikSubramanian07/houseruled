@@ -11,9 +11,12 @@
 
 import type { PresenceState, RoomStatus } from "../lib/types";
 import type { Action } from "../lib/engine/types";
-import { GAMES, initGame, applyGame, viewGame, supportsAIRules, addAIRules } from "../lib/engine/registry";
+import { GAMES, initGame, applyGame, viewGame, supportsAIRules, addAIRules, getAIRules } from "../lib/engine/registry";
 import { sanitizeRules, detectConflicts } from "../lib/engine/houserules";
+import type { AIRule } from "../lib/engine/airules";
 import { randomSeed } from "../lib/engine/rng";
+import { clientIp } from "../lib/ratelimit";
+import { rateLimiter, type LibraryBindings } from "./library-binding";
 import { parseWithCache, type AIEnv } from "../lib/ai/groq";
 
 export interface RoomMeta {
@@ -30,6 +33,7 @@ interface SocketAttachment {
   name: string;
   isHost: boolean;
   joinedAt: number;
+  ip: string;
 }
 
 interface GameSlot {
@@ -61,11 +65,11 @@ export class RoomDO implements DurableObject {
   private readonly state: DurableObjectState;
   private readonly env: AIEnv;
   private game: GameSlot | null | undefined = undefined; // undefined = not yet loaded
-  private tokens: Record<string, string> | undefined; // playerId → server-minted secret
+  private tokens: Record<string, string> | undefined; // playerId → that player's secret
 
-  constructor(state: DurableObjectState, env: AIEnv) {
+  constructor(state: DurableObjectState, env: AIEnv & LibraryBindings) {
     this.state = state;
-    this.env = env;
+    this.env = { ...env, LIMITER: rateLimiter(env) };
   }
 
   /** Per-room identity: a secret token bound to each player id, so a client can't
@@ -75,16 +79,6 @@ export class RoomDO implements DurableObject {
       this.tokens = (await this.state.storage.get<Record<string, string>>("tokens")) ?? {};
     }
     return this.tokens;
-  }
-
-  /** Is this id currently held by another authenticated socket? */
-  private isIdConnected(id: string, except: WebSocket): boolean {
-    for (const ws of this.state.getWebSockets()) {
-      if (ws === except) continue;
-      const att = this.attachmentOf(ws);
-      if (att && att.id === id) return true;
-    }
-    return false;
   }
 
   private async getMeta(): Promise<RoomMeta | null> {
@@ -140,6 +134,7 @@ export class RoomDO implements DurableObject {
     }
     const { 0: client, 1: server } = new WebSocketPair();
     this.state.acceptWebSocket(server);
+    server.serializeAttachment({ ip: clientIp(request) });
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -179,23 +174,21 @@ export class RoomDO implements DurableObject {
     if (!id) return;
     if (this.state.getWebSockets().length > MAX_SOCKETS) return this.sendError(ws, "This table is full.");
 
-    // Identity check. A player id is bound to a secret token on first join. You may
-    // (re)claim an id if you hold its token, or if nobody is currently connected as
-    // that id (reconnect / lost-token recovery). You may NOT hijack an id that
-    // another live socket is actively holding - that's the hand-reading / turn-steal
-    // attack. Ids leak via presence/views, so possession of the id alone is not proof.
+    // Identity check. The first join binds a player id to the secret its browser
+    // sent; every later join must send the same one, even while that player is
+    // disconnected. Ids are public (presence, views, the room lookup), so an id
+    // alone proves nothing: whoever holds the seat reads its hand and plays its turn.
     const tokens = await this.loadTokens();
-    const known = tokens[id];
-    const provided = typeof msg.token === "string" ? msg.token : "";
-    if (!(known && provided === known)) {
-      if (this.isIdConnected(id, ws)) {
-        return this.sendError(ws, "That seat is already in play on another device.");
-      }
-      // Idle or brand-new id → mint a fresh secret and hand it back to this client.
-      const token = crypto.randomUUID();
+    const known = Object.hasOwn(tokens, id) ? tokens[id] : undefined;
+    const provided = typeof msg.token === "string" ? msg.token.slice(0, 200) : "";
+    if (known === undefined) {
+      const token = provided || crypto.randomUUID();
       tokens[id] = token;
       await this.state.storage.put("tokens", tokens);
-      this.sendJson(ws, { t: "welcome", token });
+      // A page loaded before browsers made their own secret needs to be given one.
+      if (!provided) this.sendJson(ws, { t: "welcome", token });
+    } else if (provided !== known) {
+      return this.sendError(ws, "That seat belongs to another player.");
     }
 
     const attachment: SocketAttachment = {
@@ -203,6 +196,7 @@ export class RoomDO implements DurableObject {
       name: String(msg.name ?? "Player").slice(0, 24),
       isHost: !!meta && id === meta.hostId,
       joinedAt: Date.now(),
+      ip: (ws.deserializeAttachment() as { ip?: string } | null)?.ip ?? "",
     };
     ws.serializeAttachment(attachment);
     this.broadcastPresence();
@@ -221,28 +215,29 @@ export class RoomDO implements DurableObject {
     const def = GAMES[msg.game];
     if (!def) return this.sendError(ws, "Unknown game.");
 
+    const rules = sanitizeRules(msg.game, msg.rules ?? []);
+    if (detectConflicts(msg.game, rules).length > 0)
+      return this.sendError(ws, "Those house rules conflict - resolve them first.");
+
+    // Parse any free-text rules server-side (never trust client-parsed objects).
+    // This can take a while, so it comes before anyone is seated.
+    const parsed: AIRule[] = [];
+    if (supportsAIRules(msg.game)) {
+      for (const text of (msg.ruleTexts ?? []).slice(0, 6)) {
+        const r = await parseWithCache(String(text), msg.game, this.env, actor.ip);
+        if (r.ok) parsed.push(r.rule);
+        else this.sendError(ws, `Dealt without “${String(text).slice(0, 60)}”: ${r.error}`);
+      }
+    }
+
     const seats = this.seatedPlayers();
     if (seats.length < def.minPlayers)
       return this.sendError(ws, `${def.name} needs at least ${def.minPlayers} players.`);
     if (seats.length > def.maxPlayers)
       return this.sendError(ws, `${def.name} allows at most ${def.maxPlayers} players.`);
 
-    const rules = sanitizeRules(msg.game, msg.rules ?? []);
-    if (detectConflicts(msg.game, rules).length > 0)
-      return this.sendError(ws, "Those house rules conflict - resolve them first.");
-
     try {
-      let state = initGame(msg.game, seats, rules, randomSeed());
-      // Parse any free-text rules server-side (never trust client-parsed objects).
-      const texts = (msg.ruleTexts ?? []).slice(0, 6);
-      if (texts.length && supportsAIRules(msg.game)) {
-        const parsed = [];
-        for (const text of texts) {
-          const r = await parseWithCache(text, msg.game, this.env);
-          if (r.ok) parsed.push(r.rule);
-        }
-        if (parsed.length) state = addAIRules(msg.game, state, parsed);
-      }
+      const state = addAIRules(msg.game, initGame(msg.game, seats, rules, randomSeed()), parsed);
       await this.saveGame({ type: msg.game, rules, state });
       this.broadcastGame();
     } catch (err) {
@@ -277,11 +272,14 @@ export class RoomDO implements DurableObject {
     if (actor.id !== meta.hostId) return this.sendError(ws, "Only the host can add a rule mid-game.");
     if (!supportsAIRules(game.type)) return this.sendError(ws, "This game doesn't take custom rules.");
 
-    const parsed = await parseWithCache(String(msg.text ?? ""), game.type, this.env);
+    const parsed = await parseWithCache(String(msg.text ?? ""), game.type, this.env, actor.ip);
     if (!parsed.ok) return this.sendError(ws, parsed.error);
 
-    const state = addAIRules(game.type, game.state, [parsed.rule]);
-    await this.saveGame({ ...game, state });
+    // The table kept playing while the rule was parsed: add it to the game as it is now.
+    const current = await this.loadGame();
+    if (!current || current.type !== game.type) return;
+    const state = addAIRules(current.type, current.state, [parsed.rule]);
+    await this.saveGame({ ...current, state });
     // Announce it so the table sees the change (not just silently applied).
     this.broadcastJson({ t: "notice", message: `New house rule: “${parsed.rule.raw}”` });
     this.broadcastGame();
@@ -313,7 +311,8 @@ export class RoomDO implements DurableObject {
     const def = GAMES[game.type];
     const seats = this.seatedPlayers();
     if (!def || seats.length < def.minPlayers) return this.sendError(ws, "Not enough players to rematch.");
-    const state = initGame(game.type, seats.slice(0, def.maxPlayers), game.rules, randomSeed());
+    const dealt = initGame(game.type, seats.slice(0, def.maxPlayers), game.rules, randomSeed());
+    const state = addAIRules(game.type, dealt, getAIRules(game.type, game.state));
     await this.saveGame({ ...game, state });
     this.broadcastGame();
   }
@@ -333,11 +332,11 @@ export class RoomDO implements DurableObject {
     } catch {
       /* already closing */
     }
-    this.broadcastPresence();
+    this.broadcastPresence(ws);
   }
 
-  async webSocketError(): Promise<void> {
-    this.broadcastPresence();
+  async webSocketError(ws: WebSocket): Promise<void> {
+    this.broadcastPresence(ws);
   }
 
   // ── Presence ────────────────────────────────────────────────────────────────
@@ -360,10 +359,11 @@ export class RoomDO implements DurableObject {
       .map((a) => ({ id: a.id, name: a.name }));
   }
 
-  private collectPlayers(): PresenceState[] {
+  private collectPlayers(leaving?: WebSocket): PresenceState[] {
     const players: PresenceState[] = [];
     const seen = new Set<string>();
     for (const ws of this.state.getWebSockets()) {
+      if (ws === leaving) continue;
       const att = this.attachmentOf(ws);
       if (!att || seen.has(att.id)) continue;
       seen.add(att.id);
@@ -372,8 +372,9 @@ export class RoomDO implements DurableObject {
     return players;
   }
 
-  private broadcastPresence(): void {
-    this.broadcastJson({ t: "presence", players: this.collectPlayers() });
+  /** `leaving` is a closing socket, which getWebSockets() still includes. */
+  private broadcastPresence(leaving?: WebSocket): void {
+    this.broadcastJson({ t: "presence", players: this.collectPlayers(leaving) });
   }
 
   private broadcastJson(obj: unknown): void {

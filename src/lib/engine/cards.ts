@@ -43,10 +43,6 @@ export function cardId(c: Card): string {
   return `${c.r}${c.s}`;
 }
 
-export function cardLabel(c: Card): string {
-  return c.j ? "Joker" : `${RANK_LABEL[c.r]}${SUIT_SYMBOL[c.s]}`;
-}
-
 /** A fresh, ordered 52-card deck. */
 export function standardDeck(): Card[] {
   const deck: Card[] = [];

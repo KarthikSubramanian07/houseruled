@@ -177,7 +177,7 @@ export const crazyeights: GameDefinition<CE8State> = {
     if (state.mustDraw > 0) {
       const actions: { type: string; card?: Card; wild?: boolean }[] = [{ type: "draw" }];
       if (state.rules.includes("ce8-stack-twos")) {
-        for (const c of hand) if (c.r === 2) actions.push({ type: "play", card: c });
+        for (const c of hand) if (c.r === 2) actions.push({ type: "play", card: c, wild: isWild(c, live) });
       }
       return actions;
     }
@@ -279,6 +279,8 @@ export const crazyeights: GameDefinition<CE8State> = {
     }
 
     if (action.type === "draw") {
+      if (!this.legalActions(state, actor).some((a) => a.type === "draw"))
+        return { state, ok: false, error: "You can't draw right now." };
       if (mustDraw > 0) {
         // Take the whole penalty, then pass.
         const r = drawFrom(draw, discard, state.seed, shuffles, mustDraw);
@@ -290,10 +292,6 @@ export const crazyeights: GameDefinition<CE8State> = {
       // Normal single draw - stay on turn to decide play/pass.
       const r = drawFrom(draw, discard, state.seed, shuffles, 1);
       draw = r.draw; discard = r.discard; shuffles = r.shuffles;
-      if (r.drawn.length === 0) {
-        // Nothing to draw and nothing to play - a no-progress pass.
-        return endOrPass(state, { ...state, draw, discard, shuffles, justDrew: null }, seat, advance(0), push(log, `${state.players[seat].name} can't move - pass.`));
-      }
       hands[seat] = hands[seat].concat(r.drawn);
       justDrew = r.drawn[0];
       log = push(log, `${state.players[seat].name} draws a card.`);
