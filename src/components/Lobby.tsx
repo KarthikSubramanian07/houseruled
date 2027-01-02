@@ -76,11 +76,17 @@ function LobbySession({ code, playerId, playerName }: { code: string; playerId: 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const channelRef = useRef<RoomChannel | null>(null);
+  const nameRef = useRef(playerName);
   const errorTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // A rename goes over the open connection; reconnecting would lose the seat order.
   useEffect(() => {
-    const seatedPlayer = { id: playerId, name: playerName };
+    nameRef.current = playerName;
+    channelRef.current?.setName(playerName);
+  }, [playerName]);
+
+  useEffect(() => {
     let channel: RoomChannel | null = null;
     let cancelled = false;
 
@@ -98,7 +104,7 @@ function LobbySession({ code, playerId, playerName }: { code: string; playerId: 
       setRoom(found);
       channel = joinRoomChannel({
         code,
-        player: seatedPlayer,
+        player: { id: playerId, name: nameRef.current },
         onPlayers: setPlayers,
         onStatus: setStatus,
         onGame: setGame,
@@ -122,7 +128,7 @@ function LobbySession({ code, playerId, playerName }: { code: string; playerId: 
       channelRef.current = null;
       void channel?.destroy();
     };
-  }, [code, playerId, playerName]);
+  }, [code, playerId]);
 
   if (lookupFailed) {
     return (
@@ -171,7 +177,7 @@ function LobbySession({ code, playerId, playerName }: { code: string; playerId: 
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-6 py-5 sm:px-10">
         <Wordmark size="sm" />
         <div className="flex items-center gap-4">
-          <NameEditor onChange={(n) => channelRef.current?.setName(n)} />
+          <NameEditor />
           <Link href="/" className="text-sm text-cream/80 no-underline transition-colors hover:text-cream">
             Leave table
           </Link>
@@ -191,6 +197,9 @@ function LobbySession({ code, playerId, playerName }: { code: string; playerId: 
 
       {game ? (
         <main id="main-content" tabIndex={-1} className="outline-none flex flex-1 flex-col gap-6 px-4 pb-16 pt-2 sm:px-8">
+          {status !== "connected" && (
+            <div className="flex justify-center"><StatusPill status={status} /></div>
+          )}
           <GameTable
             view={game}
             isHost={isHost}

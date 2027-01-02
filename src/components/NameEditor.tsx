@@ -7,8 +7,8 @@ import { renamePlayer, usePlayer } from "@/lib/use-player";
 let synced = false; // upsert the public profile once per session
 
 /** Shows the player's name with inline editing; persists to localStorage + the
- *  public profile. `onChange` lets a parent (e.g. the lobby) re-broadcast it. */
-export function NameEditor({ onChange }: { onChange?: (name: string) => void }) {
+ *  public profile. */
+export function NameEditor() {
   const player = usePlayer();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -33,7 +33,6 @@ export function NameEditor({ onChange }: { onChange?: (name: string) => void }) 
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ id: player.id, name: finalName, secret: getPlayerSecret() }),
     }).catch(() => {});
-    onChange?.(finalName);
   }
 
   if (editing) {

@@ -4,6 +4,8 @@
 // single-seat demo so the lobby still renders.
 
 import { HAS_REMOTE_BACKEND } from "./env";
+import { makeSecret } from "./identity";
+import { readStored, writeStored } from "./storage";
 import type { Player, PresenceState, SeatedPlayer } from "./types";
 import type { Action, GameView } from "./engine/types";
 
@@ -36,6 +38,26 @@ export interface RoomChannel {
   rematch(): void;
   backToLobby(): void;
   destroy(): Promise<void>;
+}
+
+const RETRY_MS = [1000, 2000, 4000, 8000, 15000];
+
+const tokenKey = (code: string) => `ht:tok:${code}`;
+
+/**
+ * This browser's secret for its seat in one room. The server binds it to the
+ * player id on the first join and asks for it every time after, so nobody else
+ * can claim the seat (and read this hand). Saved before it is sent, so a
+ * connection that drops mid-join can still come back.
+ */
+function seatToken(code: string): string {
+  const key = tokenKey(code);
+  let token = readStored(key);
+  if (!token) {
+    token = makeSecret();
+    writeStored(key, token);
+  }
+  return token;
 }
 
 /**
@@ -84,31 +106,57 @@ export function joinRoomChannel(opts: JoinOptions): RoomChannel {
 
   onStatus?.("connecting");
   let destroyed = false;
-  // Per-room identity token: proves this client owns `player.id` so nobody else
-  // can claim the seat (and read this hand). Minted by the server on first join.
-  const tokenKey = `ht:tok:${code}`;
-  const readToken = (): string | undefined => {
-    try { return localStorage.getItem(tokenKey) ?? undefined; } catch { return undefined; }
-  };
+  let name = player.name;
+  let attempt = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let token = seatToken(code);
   const proto = window.location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${proto}://${window.location.host}/api/room/${code}/ws`);
+  const url = `${proto}://${window.location.host}/api/room/${code}/ws`;
+  let ws: WebSocket;
+
+  function connect() {
+    clearTimeout(retryTimer);
+    const socket = new WebSocket(url);
+    ws = socket;
+    socket.onopen = () => {
+      if (destroyed || socket !== ws) return socket.close();
+      socket.send(JSON.stringify({ t: "join", id: player.id, name, token }));
+      onStatus?.("connected");
+    };
+    socket.onmessage = (ev) => {
+      if (destroyed || socket !== ws) return;
+      attempt = 0;
+      receive(ev.data);
+    };
+    // A failed connection fires `close` too, so this is the only place to retry.
+    socket.onclose = () => {
+      if (destroyed || socket !== ws) return;
+      onStatus?.("error");
+      retryTimer = setTimeout(connect, RETRY_MS[Math.min(attempt++, RETRY_MS.length - 1)]);
+    };
+  }
+
+  // Back on a network: the old socket may look open but lead nowhere.
+  const onOnline = () => {
+    const old = ws;
+    onStatus?.("error");
+    connect();
+    old.close();
+  };
+  const onVisible = () => {
+    if (document.visibilityState === "visible" && ws.readyState === WebSocket.CLOSED) connect();
+  };
 
   const send = (obj: unknown) => {
-    try {
-      ws.send(JSON.stringify(obj));
-    } catch {
-      /* not open */
+    if (ws.readyState !== WebSocket.OPEN) {
+      onError?.("You're not connected right now. Try that again in a moment.");
+      return;
     }
+    ws.send(JSON.stringify(obj));
   };
 
-  ws.onopen = () => {
-    if (destroyed) return ws.close();
-    send({ t: "join", id: player.id, name: player.name, token: readToken() });
-    onStatus?.("connected");
-  };
-
-  ws.onmessage = (ev) => {
-    if (destroyed || typeof ev.data !== "string") return;
+  function receive(data: unknown) {
+    if (typeof data !== "string") return;
     let msg: {
       t?: string;
       players?: PresenceState[];
@@ -121,38 +169,44 @@ export function joinRoomChannel(opts: JoinOptions): RoomChannel {
       token?: string;
     };
     try {
-      msg = JSON.parse(ev.data);
+      msg = JSON.parse(data);
     } catch {
       return;
     }
     if (msg.t === "welcome" && typeof msg.token === "string") {
-      try { localStorage.setItem(tokenKey, msg.token); } catch { /* storage blocked */ }
+      // The server issued its own secret for this seat; it will ask for that one.
+      token = msg.token;
+      writeStored(tokenKey(code), token);
     } else if (msg.t === "presence" && Array.isArray(msg.players)) onPlayers(toSeats(msg.players, player.id));
     else if (msg.t === "game") onGame(msg.view ?? null);
     else if (msg.t === "error" && msg.message) onError?.(msg.message);
     else if (msg.t === "notice" && msg.message) onNotice?.(msg.message);
     else if (msg.t === "chat" && msg.text)
       onChat?.({ from: msg.from ?? "?", id: msg.id ?? "", text: msg.text, at: msg.at ?? Date.now() });
-  };
+  }
 
-  ws.onerror = () => { if (!destroyed) onStatus?.("error"); };
-  ws.onclose = () => { if (!destroyed) onStatus?.("error"); };
+  connect();
+  window.addEventListener("online", onOnline);
+  document.addEventListener("visibilitychange", onVisible);
 
   return {
     startGame: (game, rules, ruleTexts) => send({ t: "start", game, rules, ruleTexts }),
     sendAction: (action) => send({ t: "action", action }),
     proposeRule: (text) => send({ t: "proposeRule", text }),
     sendChat: (text) => send({ t: "chat", text }),
-    setName: (name) => send({ t: "rename", name }),
+    setName(next) {
+      if (next === name) return;
+      name = next; // also what the next reconnect joins with
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "rename", name }));
+    },
     rematch: () => send({ t: "rematch" }),
     backToLobby: () => send({ t: "backToLobby" }),
     async destroy() {
       destroyed = true;
-      try {
-        ws.close();
-      } catch {
-        /* already closed */
-      }
+      clearTimeout(retryTimer);
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisible);
+      ws.close();
     },
   };
 }
