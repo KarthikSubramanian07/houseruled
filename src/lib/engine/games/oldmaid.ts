@@ -2,8 +2,8 @@
 // neighbor, discard pairs; whoever is left holding the odd Queen is the Old Maid.
 
 import { standardDeck, type Card, type Rank, shuffle } from "../cards";
-import { makeRng } from "../rng";
-import { nextActiveIndex, type ApplyResult, type GameDefinition, type GameStatus, type GameView, type PlayerId, type SeatInfo } from "../types";
+import { makeRng, randInt } from "../rng";
+import { nextActiveIndex, type ApplyResult, type GameDefinition, type GameStatus, type GameView, type SeatInfo } from "../types";
 
 interface OldMaidState {
   type: "oldmaid";
@@ -12,6 +12,7 @@ interface OldMaidState {
   players: SeatInfo[];
   hands: Card[][];
   discardCount: number;
+  draws?: number; // cards drawn so far; absent in games dealt before it existed
   turn: number;
   over: boolean;
   loser: number | null;
@@ -72,6 +73,8 @@ export const oldmaid: GameDefinition<OldMaidState> = {
     for (let i = 0; i < players.length; i++) {
       if (hands[i].length > 0) { turn = i; break; }
     }
+    // Pairing off the deal can leave one player holding everything that is left.
+    const over = hands.filter((h) => h.length > 0).length <= 1;
     return {
       type: "oldmaid",
       seed,
@@ -79,10 +82,11 @@ export const oldmaid: GameDefinition<OldMaidState> = {
       players,
       hands,
       discardCount,
+      draws: 0,
       turn,
-      over: false,
-      loser: null,
-      log: ["Pairs discarded. Draw from your neighbor."],
+      over,
+      loser: over ? turn : null,
+      log: [over ? `${players[turn].name} is the Old Maid!` : "Pairs discarded. Draw from your neighbor."],
     };
   },
 
@@ -109,6 +113,7 @@ export const oldmaid: GameDefinition<OldMaidState> = {
     const hands = state.hands.map((h) => h.slice());
     const drawn = hands[src].splice(index, 1)[0];
     let discardCount = state.discardCount;
+    const draws = (state.draws ?? 0) + 1;
     let log = state.log;
 
     // Does the drawn card pair with one already in hand?
@@ -118,7 +123,9 @@ export const oldmaid: GameDefinition<OldMaidState> = {
       discardCount += 2;
       log = push(log, `${state.players[seat].name} drew and discarded a pair.`);
     } else {
-      hands[seat].push(drawn);
+      // Slip it in at random: the next player picks by position, so a card always
+      // added at the end would give itself away.
+      hands[seat].splice(randInt(makeRng(state.seed + draws), hands[seat].length + 1), 0, drawn);
       log = push(log, `${state.players[seat].name} drew a card.`);
     }
 
@@ -140,7 +147,7 @@ export const oldmaid: GameDefinition<OldMaidState> = {
 
     return {
       ok: true,
-      state: { ...state, hands, discardCount, turn: nextTurn, over, loser, log },
+      state: { ...state, hands, discardCount, draws, turn: nextTurn, over, loser, log },
     };
   },
 

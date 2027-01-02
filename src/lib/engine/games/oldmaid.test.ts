@@ -1,10 +1,13 @@
 import { describe, it, expect } from "vitest";
 import { oldmaid } from "./oldmaid";
 import { makeRng } from "../rng";
+import type { Card, Rank } from "../cards";
 import type { SeatInfo } from "../types";
 
 const mk = (n: number): SeatInfo[] =>
   Array.from({ length: n }, (_, i) => ({ id: String.fromCharCode(97 + i), name: `P${i}` }));
+
+const spade = (r: number): Card => ({ r: r as Rank, s: "S" });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function total(s: any): number {
@@ -41,6 +44,33 @@ describe("oldmaid", () => {
       expect(s.hands[li]).toHaveLength(1);
       expect(s.hands[li][0].r).toBe(12); // the odd Queen
     }
+  });
+
+  it("ends at the deal when only one player has cards left after pairing off", () => {
+    let dealtOut = 0;
+    for (let seed = 1; seed <= 400; seed++) {
+      const s = oldmaid.init(mk(2), [], seed);
+      const holding = s.players.filter((_, i) => s.hands[i].length > 0);
+      if (holding.length > 1) {
+        expect(s.over).toBe(false);
+        continue;
+      }
+      dealtOut++;
+      expect(s.over).toBe(true);
+      expect(oldmaid.status(s).losers).toEqual(holding.map((p) => p.id));
+    }
+    expect(dealtOut).toBeGreaterThan(0);
+  });
+
+  it("gives a drawn card no telltale position", () => {
+    const base = oldmaid.init(mk(2), [], 1);
+    const positions = new Set<number>();
+    for (let seed = 1; seed <= 200; seed++) {
+      const s = { ...base, seed, turn: 0, hands: [[2, 3, 4].map(spade), [5, 6, 12].map(spade)] };
+      const r = oldmaid.apply(s, "a", { type: "draw", index: 2 });
+      positions.add(r.state.hands[0].findIndex((c) => c.r === 12));
+    }
+    expect([...positions].sort()).toEqual([0, 1, 2, 3]);
   });
 
   it("respects the draw-right direction rule", () => {
