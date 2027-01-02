@@ -2,6 +2,7 @@
   "name": "houseruled",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
   "description": "Your rules. Your game. Any deck. A free-forever card-game table you play with friends over a link.",
   "scripts": {
     "dev": "next dev",

@@ -288,6 +288,10 @@ design-heavy React UI - nothing here is compute-bound, and the AI rules engine
 with no WASM boundary. If a hot path ever appears, the deterministic rule engine
 is the one piece worth revisiting in Rust.*
 
+## License
+
+[MIT](LICENSE)
+
 ---
 
 <div align="center">
