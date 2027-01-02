@@ -637,7 +637,7 @@ function Hand({ view, onAction }: { view: GameView; onAction: (a: Action) => voi
       </div>
       {wild && (
         <div className="flex flex-col items-center gap-2 rounded-xl border border-brass/30 bg-felt-dark/60 p-3">
-          <span className="text-sm text-cream/80">Declare a suit for your 8:</span>
+          <span className="text-sm text-cream/80">Declare a suit for your wild card:</span>
           <div className="flex gap-2">
             {SUITS.map((s) => (
               <button
