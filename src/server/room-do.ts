@@ -61,7 +61,7 @@ export class RoomDO implements DurableObject {
   private readonly state: DurableObjectState;
   private readonly env: AIEnv;
   private game: GameSlot | null | undefined = undefined; // undefined = not yet loaded
-  private tokens: Record<string, string> | undefined; // playerId → server-minted secret
+  private tokens: Record<string, string> | undefined; // playerId → that player's secret
 
   constructor(state: DurableObjectState, env: AIEnv) {
     this.state = state;
@@ -75,16 +75,6 @@ export class RoomDO implements DurableObject {
       this.tokens = (await this.state.storage.get<Record<string, string>>("tokens")) ?? {};
     }
     return this.tokens;
-  }
-
-  /** Is this id currently held by another authenticated socket? */
-  private isIdConnected(id: string, except: WebSocket): boolean {
-    for (const ws of this.state.getWebSockets()) {
-      if (ws === except) continue;
-      const att = this.attachmentOf(ws);
-      if (att && att.id === id) return true;
-    }
-    return false;
   }
 
   private async getMeta(): Promise<RoomMeta | null> {
@@ -179,23 +169,21 @@ export class RoomDO implements DurableObject {
     if (!id) return;
     if (this.state.getWebSockets().length > MAX_SOCKETS) return this.sendError(ws, "This table is full.");
 
-    // Identity check. A player id is bound to a secret token on first join. You may
-    // (re)claim an id if you hold its token, or if nobody is currently connected as
-    // that id (reconnect / lost-token recovery). You may NOT hijack an id that
-    // another live socket is actively holding - that's the hand-reading / turn-steal
-    // attack. Ids leak via presence/views, so possession of the id alone is not proof.
+    // Identity check. The first join binds a player id to the secret its browser
+    // sent; every later join must send the same one, even while that player is
+    // disconnected. Ids are public (presence, views, the room lookup), so an id
+    // alone proves nothing: whoever holds the seat reads its hand and plays its turn.
     const tokens = await this.loadTokens();
-    const known = tokens[id];
-    const provided = typeof msg.token === "string" ? msg.token : "";
-    if (!(known && provided === known)) {
-      if (this.isIdConnected(id, ws)) {
-        return this.sendError(ws, "That seat is already in play on another device.");
-      }
-      // Idle or brand-new id → mint a fresh secret and hand it back to this client.
-      const token = crypto.randomUUID();
+    const known = Object.hasOwn(tokens, id) ? tokens[id] : undefined;
+    const provided = typeof msg.token === "string" ? msg.token.slice(0, 200) : "";
+    if (known === undefined) {
+      const token = provided || crypto.randomUUID();
       tokens[id] = token;
       await this.state.storage.put("tokens", tokens);
-      this.sendJson(ws, { t: "welcome", token });
+      // A page loaded before browsers made their own secret needs to be given one.
+      if (!provided) this.sendJson(ws, { t: "welcome", token });
+    } else if (provided !== known) {
+      return this.sendError(ws, "That seat belongs to another player.");
     }
 
     const attachment: SocketAttachment = {
@@ -333,11 +321,11 @@ export class RoomDO implements DurableObject {
     } catch {
       /* already closing */
     }
-    this.broadcastPresence();
+    this.broadcastPresence(ws);
   }
 
-  async webSocketError(): Promise<void> {
-    this.broadcastPresence();
+  async webSocketError(ws: WebSocket): Promise<void> {
+    this.broadcastPresence(ws);
   }
 
   // ── Presence ────────────────────────────────────────────────────────────────
@@ -360,10 +348,11 @@ export class RoomDO implements DurableObject {
       .map((a) => ({ id: a.id, name: a.name }));
   }
 
-  private collectPlayers(): PresenceState[] {
+  private collectPlayers(leaving?: WebSocket): PresenceState[] {
     const players: PresenceState[] = [];
     const seen = new Set<string>();
     for (const ws of this.state.getWebSockets()) {
+      if (ws === leaving) continue;
       const att = this.attachmentOf(ws);
       if (!att || seen.has(att.id)) continue;
       seen.add(att.id);
@@ -372,8 +361,9 @@ export class RoomDO implements DurableObject {
     return players;
   }
 
-  private broadcastPresence(): void {
-    this.broadcastJson({ t: "presence", players: this.collectPlayers() });
+  /** `leaving` is a closing socket, which getWebSockets() still includes. */
+  private broadcastPresence(leaving?: WebSocket): void {
+    this.broadcastJson({ t: "presence", players: this.collectPlayers(leaving) });
   }
 
   private broadcastJson(obj: unknown): void {
