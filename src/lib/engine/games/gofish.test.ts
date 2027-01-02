@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { gofish } from "./gofish";
 import { makeRng } from "../rng";
+import type { Card, Rank, Suit } from "../cards";
 import type { SeatInfo } from "../types";
 
 const seats2: SeatInfo[] = [
@@ -13,6 +14,8 @@ const seats4: SeatInfo[] = [
   { id: "c", name: "Cara" },
   { id: "d", name: "Dan" },
 ];
+
+const c = (r: Rank, s: Suit): Card => ({ r, s });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function total(s: any): number {
@@ -36,27 +39,39 @@ describe("gofish", () => {
 
   it("rejects asking for a rank you don't hold (default rules)", () => {
     const s = gofish.init(seats2, [], 5);
-    const seat = s.turn;
-    const held = new Set(s.hands[seat].map((c) => c.r));
+    const held = new Set(s.hands[0].map((c) => c.r));
     const notHeld = ([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] as const).find((r) => !held.has(r));
-    if (notHeld !== undefined) {
-      const r = gofish.apply(s, s.players[seat].id, { type: "ask", target: "b", rank: notHeld });
-      // only meaningful if seat 0 asks b; guard on seat
-      if (seat === 0) expect(r.ok).toBe(false);
-    }
-    expect(true).toBe(true);
+    const r = gofish.apply(s, "a", { type: "ask", target: "b", rank: notHeld });
+    expect(r.ok).toBe(false);
+    expect(r.error).toBe("You must hold the rank you ask for.");
   });
 
-  it("plays random legal games to completion, conserving 52 cards throughout", () => {
-    for (const seed of [1, 2, 3, 7, 42, 99]) {
-      const players = seed % 2 === 0 ? seats4 : seats2;
-      let s = gofish.init(players, [], seed);
+  it("draws for a player with nobody to ask, then passes the turn", () => {
+    const s = {
+      ...gofish.init(seats2, [], 1),
+      hands: [[c(5, "S"), c(9, "S")], [c(5, "H")]],
+      pool: [c(3, "S"), c(7, "S"), c(7, "H")],
+      books: [[], []],
+    };
+    const r = gofish.apply(s, "a", { type: "ask", target: "b", rank: 5 });
+    expect(r.ok).toBe(true);
+    // Alice takes the 5, has nobody left to ask and draws; Bob draws to stay in.
+    expect(r.state.hands[0]).toEqual([c(5, "S"), c(9, "S"), c(5, "H"), c(3, "S")]);
+    expect(r.state.hands[1]).toEqual([c(7, "S")]);
+    expect(r.state.turn).toBe(1);
+    expect(gofish.legalActions(r.state, "b")).toEqual([{ type: "ask", target: "a", rank: 7 }]);
+  });
+
+  it.each([[], ["gofish-ask-anything"], ["gofish-give-one"]])("plays random legal games to completion, conserving 52 cards throughout (%s)", (...rules) => {
+    for (let seed = 1; seed <= 400; seed++) {
+      const players = seats4.slice(0, 2 + (seed % 3));
+      let s = gofish.init(players, rules, seed);
       const pick = makeRng(seed + 1000);
       let guard = 0;
       while (!s.over && guard++ < 5000) {
         const actor = s.players[s.turn].id;
         const legal = gofish.legalActions(s, actor);
-        expect(legal.length).toBeGreaterThan(0);
+        if (legal.length === 0) throw new Error(`stuck: seed ${seed}, ${players.length} players`);
         const a = legal[Math.floor(pick() * legal.length)];
         const r = gofish.apply(s, actor, a);
         expect(r.ok).toBe(true);
