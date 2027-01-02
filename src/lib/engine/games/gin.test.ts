@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { gin, bestMelds } from "./gin";
-import { makeRng } from "../rng";
 import type { Card } from "../cards";
 import type { SeatInfo } from "../types";
 
