@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { LIMITS, RateCounter } from "../lib/ratelimit";
 import { RoomDO } from "./room-do";
 
 type Message = Record<string, unknown> & { t: string };
@@ -72,7 +73,10 @@ function slowGroq() {
   return { asked, answer: () => asked().then(() => release()) };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("seats", () => {
   it("keeps a disconnected player's seat for the browser that first took it", async () => {
@@ -140,6 +144,25 @@ describe("free-text rules", () => {
     expect(ann.view.hand).toEqual(played.hand);
     expect(ann.view.turn).toBe(played.turn);
     expect(ann.view.aiRules.map((r) => r.raw)).toEqual(["tens skip"]);
+  });
+
+  it("limits how often a table can ask for new rules to be parsed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); // stay inside one minute
+    const counter = new RateCounter({ get: async () => undefined, put: async () => {} });
+    const table = new Table({
+      GROQ_API_KEY: "test",
+      LIBRARY_DO: { idFromName: () => "library", get: () => ({ takeCall: counter.take.bind(counter) }) },
+    });
+    const ann = await table.join("ann", "a");
+    await table.join("bob", "b");
+    await ann.say({ t: "start", game: "crazyeights" });
+    const fetch = vi.fn(async () => new Response("", { status: 500 }));
+    vi.stubGlobal("fetch", fetch);
+
+    for (let i = 0; i < 100; i++) await ann.say({ t: "proposeRule", text: `rule ${i}` });
+
+    expect(fetch).toHaveBeenCalledTimes(LIMITS.parse.perMinute);
+    expect(ann.last("error")?.message).toContain("a little fast");
   });
 
   it("carries the table's rules into a rematch", async () => {

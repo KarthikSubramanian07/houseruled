@@ -32,7 +32,7 @@ export interface SiteDoc {
 }
 
 export const MCP_PATH = "/mcp";
-const UPDATED = "October 8, 2026";
+const UPDATED = "January 2, 2027";
 
 function players(min: number, max: number): string {
   if (min === max) return `${min} players`;
@@ -182,7 +182,7 @@ export const PRIVACY: SiteDoc = {
         "**Live tables:** each room keeps its code, seats, display names, and game state in a Cloudflare Durable Object while the game runs. Chat is relayed live to the table and is not stored.",
         "**Public profiles and the library:** if you save a game, its title, description, rules, and your display name and player id are stored in a Cloudflare Durable Object and shown publicly. Favorites are stored by player id.",
         "**Player auth:** a one-way hash of your secret token, so nobody else can post as your player id.",
-        "**Rate limiting:** short-lived counters keyed by IP address in Cloudflare KV, expiring within two days.",
+        "**Rate limiting:** your IP address is counted in memory for about a minute and remembered while you are connected to a table. It is not saved afterwards. Only a daily total for everyone is stored.",
       ],
     },
     { type: "h2", text: "AI features" },

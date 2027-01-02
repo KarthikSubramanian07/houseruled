@@ -15,6 +15,8 @@ import { GAMES, initGame, applyGame, viewGame, supportsAIRules, addAIRules, getA
 import { sanitizeRules, detectConflicts } from "../lib/engine/houserules";
 import type { AIRule } from "../lib/engine/airules";
 import { randomSeed } from "../lib/engine/rng";
+import { clientIp } from "../lib/ratelimit";
+import { rateLimiter, type LibraryBindings } from "./library-binding";
 import { parseWithCache, type AIEnv } from "../lib/ai/groq";
 
 export interface RoomMeta {
@@ -31,6 +33,7 @@ interface SocketAttachment {
   name: string;
   isHost: boolean;
   joinedAt: number;
+  ip: string;
 }
 
 interface GameSlot {
@@ -64,9 +67,9 @@ export class RoomDO implements DurableObject {
   private game: GameSlot | null | undefined = undefined; // undefined = not yet loaded
   private tokens: Record<string, string> | undefined; // playerId → that player's secret
 
-  constructor(state: DurableObjectState, env: AIEnv) {
+  constructor(state: DurableObjectState, env: AIEnv & LibraryBindings) {
     this.state = state;
-    this.env = env;
+    this.env = { ...env, LIMITER: rateLimiter(env) };
   }
 
   /** Per-room identity: a secret token bound to each player id, so a client can't
@@ -131,6 +134,7 @@ export class RoomDO implements DurableObject {
     }
     const { 0: client, 1: server } = new WebSocketPair();
     this.state.acceptWebSocket(server);
+    server.serializeAttachment({ ip: clientIp(request) });
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -192,6 +196,7 @@ export class RoomDO implements DurableObject {
       name: String(msg.name ?? "Player").slice(0, 24),
       isHost: !!meta && id === meta.hostId,
       joinedAt: Date.now(),
+      ip: (ws.deserializeAttachment() as { ip?: string } | null)?.ip ?? "",
     };
     ws.serializeAttachment(attachment);
     this.broadcastPresence();
@@ -219,8 +224,9 @@ export class RoomDO implements DurableObject {
     const parsed: AIRule[] = [];
     if (supportsAIRules(msg.game)) {
       for (const text of (msg.ruleTexts ?? []).slice(0, 6)) {
-        const r = await parseWithCache(String(text), msg.game, this.env);
+        const r = await parseWithCache(String(text), msg.game, this.env, actor.ip);
         if (r.ok) parsed.push(r.rule);
+        else this.sendError(ws, `Dealt without “${String(text).slice(0, 60)}”: ${r.error}`);
       }
     }
 
@@ -266,7 +272,7 @@ export class RoomDO implements DurableObject {
     if (actor.id !== meta.hostId) return this.sendError(ws, "Only the host can add a rule mid-game.");
     if (!supportsAIRules(game.type)) return this.sendError(ws, "This game doesn't take custom rules.");
 
-    const parsed = await parseWithCache(String(msg.text ?? ""), game.type, this.env);
+    const parsed = await parseWithCache(String(msg.text ?? ""), game.type, this.env, actor.ip);
     if (!parsed.ok) return this.sendError(ws, parsed.error);
 
     // The table kept playing while the rule was parsed: add it to the game as it is now.

@@ -4,6 +4,7 @@
 // model once, ever, across all tables.
 
 import { validateAIRule, normalizeText, type AIRule } from "../engine/airules";
+import { takeCall, TOO_FAST, type RateLimiter } from "../ratelimit";
 
 // Minimal shapes so this compiles under both the app (DOM) and Worker tsconfigs
 // without pulling in @cloudflare/workers-types.
@@ -15,9 +16,11 @@ export interface AIEnv {
   GROQ_API_KEY?: string;
   GROQ_MODEL?: string;
   RULE_CACHE?: RuleCache;
+  LIMITER?: RateLimiter;
 }
 
-export type ParseResult = { ok: true; rule: AIRule } | { ok: false; error: string };
+/** `retryAfter` is set when the call was refused by the rate limit. */
+export type ParseResult = { ok: true; rule: AIRule } | { ok: false; error: string; retryAfter?: number };
 
 const DEFAULT_MODEL = "llama-3.3-70b-versatile";
 
@@ -57,12 +60,15 @@ Examples:
 "spades reverse for the next 3 rounds" -> {"trigger":"card_played","match":{"suit":"S"},"effects":[{"kind":"reverse"}],"duration":{"rounds":3}}
 "the loser buys everyone a drink" -> {"unsupported":true,"reason":"needs a real-world action"}`;
 
-/** Call Groq once (no cache) and validate the result. */
-export async function parseRuleText(text: string, game: string, env: AIEnv): Promise<ParseResult> {
+/** Call Groq once (no cache, counted against `ip`) and validate the result. */
+export async function parseRuleText(text: string, game: string, env: AIEnv, ip = ""): Promise<ParseResult> {
   if (!env.GROQ_API_KEY) return { ok: false, error: "AI rules aren't configured on this server." };
   const clean = text.trim();
   if (clean.length < 2) return { ok: false, error: "Type a rule first." };
   if (clean.length > 200) return { ok: false, error: "Keep the rule under 200 characters." };
+
+  const turn = await takeCall(env, "parse", ip);
+  if (!turn.ok) return { ok: false, error: TOO_FAST, retryAfter: turn.retryAfter };
 
   let res: Response;
   try {
@@ -109,7 +115,7 @@ export async function parseRuleText(text: string, game: string, env: AIEnv): Pro
 }
 
 /** Cache-first parse: hash(normalized text + game) → KV, else Groq, then store. */
-export async function parseWithCache(text: string, game: string, env: AIEnv): Promise<ParseResult> {
+export async function parseWithCache(text: string, game: string, env: AIEnv, ip = ""): Promise<ParseResult> {
   const cacheKey = `rule:${game}:${normalizeText(text)}`;
   if (env.RULE_CACHE) {
     try {
@@ -119,7 +125,7 @@ export async function parseWithCache(text: string, game: string, env: AIEnv): Pr
       /* cache miss/error → fall through to Groq */
     }
   }
-  const result = await parseRuleText(text, game, env);
+  const result = await parseRuleText(text, game, env, ip);
   if (result.ok && env.RULE_CACHE) {
     try {
       // Cache successful parses for 30 days; the id is recomputed per raw text anyway.
