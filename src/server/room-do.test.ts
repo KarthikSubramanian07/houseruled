@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { RoomDO } from "./room-do";
 
 type Message = Record<string, unknown> & { t: string };
-type View = { hand: unknown[] };
+type View = { turn: string; hand: unknown[]; legal: { type: string; wild?: boolean }[]; aiRules: { raw: string }[] };
 
 /** One connected browser: what it was sent, and a way to send. */
 class Client {
@@ -37,14 +37,14 @@ class Client {
 class Table {
   sockets: Client[] = [];
   room: RoomDO;
-  constructor() {
+  constructor(env = {}) {
     const stored = new Map<string, unknown>([["room", { code: "ABCDEF", hostId: "ann" }]]);
     const storage = {
       get: async (key: string) => stored.get(key),
       put: async (key: string, value: unknown) => void stored.set(key, structuredClone(value)),
       delete: async (key: string) => stored.delete(key),
     };
-    this.room = new RoomDO({ storage, getWebSockets: () => this.sockets } as unknown as DurableObjectState, {});
+    this.room = new RoomDO({ storage, getWebSockets: () => this.sockets } as unknown as DurableObjectState, env);
   }
   async join(id: string, token?: string) {
     const client = new Client(this);
@@ -58,6 +58,21 @@ class Table {
     this.sockets = this.sockets.filter((s) => s !== client);
   }
 }
+
+/** Groq, answering every rule with "tens skip" once `release` is called. */
+function slowGroq() {
+  let release = () => {};
+  const rule = { trigger: "card_played", match: { rank: 10 }, effects: [{ kind: "skip", n: 1 }] };
+  const fetch = vi.fn(async () => {
+    await new Promise<void>((resolve) => (release = resolve));
+    return Response.json({ choices: [{ message: { content: JSON.stringify(rule) } }] });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const asked = () => vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+  return { asked, answer: () => asked().then(() => release()) };
+}
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe("seats", () => {
   it("keeps a disconnected player's seat for the browser that first took it", async () => {
@@ -103,5 +118,42 @@ describe("seats", () => {
     const bob = await table.join("bob", "b");
     await table.leave(bob);
     expect(ann.playerIds).toEqual(["ann"]);
+  });
+});
+
+describe("free-text rules", () => {
+  it("keeps moves made while a live rule is being parsed", async () => {
+    const table = new Table({ GROQ_API_KEY: "test" });
+    const groq = slowGroq();
+    const ann = await table.join("ann", "a");
+    await table.join("bob", "b");
+    await ann.say({ t: "start", game: "crazyeights" });
+
+    const adding = ann.say({ t: "proposeRule", text: "tens skip" });
+    await groq.asked();
+    const move = ann.view.legal[0];
+    await ann.say({ t: "action", action: move.wild ? { ...move, suit: "S" } : move });
+    const played = ann.view;
+    await groq.answer();
+    await adding;
+
+    expect(ann.view.hand).toEqual(played.hand);
+    expect(ann.view.turn).toBe(played.turn);
+    expect(ann.view.aiRules.map((r) => r.raw)).toEqual(["tens skip"]);
+  });
+
+  it("carries the table's rules into a rematch", async () => {
+    const table = new Table({ GROQ_API_KEY: "test" });
+    const groq = slowGroq();
+    const ann = await table.join("ann", "a");
+    await table.join("bob", "b");
+    const starting = ann.say({ t: "start", game: "crazyeights", ruleTexts: ["tens skip"] });
+    await groq.answer();
+    await starting;
+    expect(ann.view.aiRules).toHaveLength(1);
+
+    await ann.say({ t: "rematch" });
+    expect(ann.view.hand).toHaveLength(7);
+    expect(ann.view.aiRules.map((r) => r.raw)).toEqual(["tens skip"]);
   });
 });

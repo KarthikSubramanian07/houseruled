@@ -11,8 +11,9 @@
 
 import type { PresenceState, RoomStatus } from "../lib/types";
 import type { Action } from "../lib/engine/types";
-import { GAMES, initGame, applyGame, viewGame, supportsAIRules, addAIRules } from "../lib/engine/registry";
+import { GAMES, initGame, applyGame, viewGame, supportsAIRules, addAIRules, getAIRules } from "../lib/engine/registry";
 import { sanitizeRules, detectConflicts } from "../lib/engine/houserules";
+import type { AIRule } from "../lib/engine/airules";
 import { randomSeed } from "../lib/engine/rng";
 import { parseWithCache, type AIEnv } from "../lib/ai/groq";
 
@@ -209,28 +210,28 @@ export class RoomDO implements DurableObject {
     const def = GAMES[msg.game];
     if (!def) return this.sendError(ws, "Unknown game.");
 
+    const rules = sanitizeRules(msg.game, msg.rules ?? []);
+    if (detectConflicts(msg.game, rules).length > 0)
+      return this.sendError(ws, "Those house rules conflict - resolve them first.");
+
+    // Parse any free-text rules server-side (never trust client-parsed objects).
+    // This can take a while, so it comes before anyone is seated.
+    const parsed: AIRule[] = [];
+    if (supportsAIRules(msg.game)) {
+      for (const text of (msg.ruleTexts ?? []).slice(0, 6)) {
+        const r = await parseWithCache(String(text), msg.game, this.env);
+        if (r.ok) parsed.push(r.rule);
+      }
+    }
+
     const seats = this.seatedPlayers();
     if (seats.length < def.minPlayers)
       return this.sendError(ws, `${def.name} needs at least ${def.minPlayers} players.`);
     if (seats.length > def.maxPlayers)
       return this.sendError(ws, `${def.name} allows at most ${def.maxPlayers} players.`);
 
-    const rules = sanitizeRules(msg.game, msg.rules ?? []);
-    if (detectConflicts(msg.game, rules).length > 0)
-      return this.sendError(ws, "Those house rules conflict - resolve them first.");
-
     try {
-      let state = initGame(msg.game, seats, rules, randomSeed());
-      // Parse any free-text rules server-side (never trust client-parsed objects).
-      const texts = (msg.ruleTexts ?? []).slice(0, 6);
-      if (texts.length && supportsAIRules(msg.game)) {
-        const parsed = [];
-        for (const text of texts) {
-          const r = await parseWithCache(text, msg.game, this.env);
-          if (r.ok) parsed.push(r.rule);
-        }
-        if (parsed.length) state = addAIRules(msg.game, state, parsed);
-      }
+      const state = addAIRules(msg.game, initGame(msg.game, seats, rules, randomSeed()), parsed);
       await this.saveGame({ type: msg.game, rules, state });
       this.broadcastGame();
     } catch (err) {
@@ -268,8 +269,11 @@ export class RoomDO implements DurableObject {
     const parsed = await parseWithCache(String(msg.text ?? ""), game.type, this.env);
     if (!parsed.ok) return this.sendError(ws, parsed.error);
 
-    const state = addAIRules(game.type, game.state, [parsed.rule]);
-    await this.saveGame({ ...game, state });
+    // The table kept playing while the rule was parsed: add it to the game as it is now.
+    const current = await this.loadGame();
+    if (!current || current.type !== game.type) return;
+    const state = addAIRules(current.type, current.state, [parsed.rule]);
+    await this.saveGame({ ...current, state });
     // Announce it so the table sees the change (not just silently applied).
     this.broadcastJson({ t: "notice", message: `New house rule: “${parsed.rule.raw}”` });
     this.broadcastGame();
@@ -301,7 +305,8 @@ export class RoomDO implements DurableObject {
     const def = GAMES[game.type];
     const seats = this.seatedPlayers();
     if (!def || seats.length < def.minPlayers) return this.sendError(ws, "Not enough players to rematch.");
-    const state = initGame(game.type, seats.slice(0, def.maxPlayers), game.rules, randomSeed());
+    const dealt = initGame(game.type, seats.slice(0, def.maxPlayers), game.rules, randomSeed());
+    const state = addAIRules(game.type, dealt, getAIRules(game.type, game.state));
     await this.saveGame({ ...game, state });
     this.broadcastGame();
   }
