@@ -95,6 +95,13 @@ describe("agent-friendly 404s", () => {
     expect(next).not.toHaveBeenCalled();
   });
 
+  it("404s a game address with a broken % escape", async () => {
+    expect((await get("/game/%ZZ.md")).res.status).toBe(404);
+    expect((await get("/game/%ZZ", { Accept: "text/markdown" })).res.status).toBe(404);
+    const { next } = await get("/game/%ZZ", { Accept: "text/html" });
+    expect(new URL(next.mock.calls[0][0].url).pathname).toBe("/game/%25ZZ");
+  });
+
   it("404s unknown .md URLs in Markdown", async () => {
     expect((await get("/nope.md")).res.status).toBe(404);
   });

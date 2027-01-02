@@ -81,7 +81,23 @@ async function renderMarkdown(path: string, env: GatewayEnv, siteUrl: string): P
   return undefined; // a page we have no Markdown for: let Next decide.
 }
 
-export async function handleAgentRequest(request: Request, env: GatewayEnv, next: Next, siteUrl: string): Promise<Response> {
+/**
+ * The request with any malformed % escape in its path made literal. Next answers
+ * such a path with a 500; this way it is an ordinary address that doesn't exist.
+ */
+function withDecodablePath(request: Request): Request {
+  const url = new URL(request.url);
+  try {
+    decodeURIComponent(url.pathname);
+    return request;
+  } catch {
+    url.pathname = url.pathname.replaceAll("%", "%25");
+    return new Request(url, request);
+  }
+}
+
+export async function handleAgentRequest(incoming: Request, env: GatewayEnv, next: Next, siteUrl: string): Promise<Response> {
+  const request = withDecodablePath(incoming);
   const url = new URL(request.url);
   const path = normalizePath(url.pathname);
   const method = request.method;
