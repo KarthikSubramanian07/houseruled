@@ -1,12 +1,12 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { Button, ButtonLink } from "@/components/Button";
-import { FavoriteButton } from "@/components/FavoriteButton";
+import { FavoriteButton, useFavorites } from "@/components/FavoriteButton";
 import { GAME_CATALOG } from "@/lib/engine/registry";
 import { startCustomTable } from "@/lib/play";
 
@@ -21,10 +21,10 @@ interface LibGame {
   creatorName: string | null;
 }
 
-export default function GamePage({ params }: { params: Promise<{ slug: string }> }) {
-  const { slug } = use(params);
+export function GameDetails({ slug }: { slug: string }) {
   const router = useRouter();
   const [game, setGame] = useState<LibGame | null | undefined>(undefined);
+  const favorites = useFavorites();
 
   useEffect(() => {
     fetch(`/api/games/${slug}`)
@@ -53,7 +53,7 @@ export default function GamePage({ params }: { params: Promise<{ slug: string }>
           </>
         ) : (
           <div className="plaque relative flex w-full flex-col gap-3 px-6 pb-6 pt-7">
-            <div className="absolute right-4 top-4"><FavoriteButton slug={game.slug} /></div>
+            <div className="absolute right-4 top-4">{favorites && <FavoriteButton slug={game.slug} initial={favorites.has(game.slug)} />}</div>
             <h1 className="font-display text-3xl text-ink">{game.title}</h1>
             <p className="text-xs uppercase tracking-widest text-brass-dim">
               Based on {GAME_CATALOG.find((c) => c.type === game.baseGame)?.name ?? game.baseGame} · {game.plays} plays

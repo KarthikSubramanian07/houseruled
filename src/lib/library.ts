@@ -152,9 +152,11 @@ export async function getProfile(env: LibraryEnv, id: string): Promise<Profile |
 }
 
 // ── Favorites ─────────────────────────────────────────────────────────────────
-export async function toggleFavorite(env: LibraryEnv, userId: string, slug: string): Promise<{ favorited: boolean }> {
+/** Set this user's favorite to `want`, or flip it when `want` is not given. */
+export async function setFavorite(env: LibraryEnv, userId: string, slug: string, want?: boolean): Promise<{ favorited: boolean }> {
   if (!env.DB || !userId || !slug) return { favorited: false };
   const existing = await env.DB.prepare("select 1 as x from favorites where user_id = ? and slug = ?").bind(userId, slug).first();
+  if (want === !!existing) return { favorited: want };
   if (existing) {
     await env.DB.prepare("delete from favorites where user_id = ? and slug = ?").bind(userId, slug).run();
     return { favorited: false };

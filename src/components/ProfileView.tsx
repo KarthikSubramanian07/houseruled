@@ -1,12 +1,12 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { ButtonLink } from "@/components/Button";
 import { NameEditor } from "@/components/NameEditor";
-import { FavoriteButton } from "@/components/FavoriteButton";
+import { FavoriteButton, useFavorites } from "@/components/FavoriteButton";
 import { GAME_CATALOG } from "@/lib/engine/registry";
 import { useIsPlayerId } from "@/lib/use-player";
 
@@ -31,13 +31,13 @@ function initials(name: string) {
   return name.trim().split(/\s+/).slice(0, 2).map((p) => p[0]?.toUpperCase() ?? "").join("") || "?";
 }
 
-function GameCard({ g }: { g: LibGame }) {
+function GameCard({ g, favorites }: { g: LibGame; favorites: Set<string> | null }) {
   const base = GAME_CATALOG.find((c) => c.type === g.baseGame)?.name ?? g.baseGame;
   return (
     <div className="felt-panel flex flex-col gap-1.5 rounded-xl p-4">
       <div className="flex items-start justify-between gap-2">
         <Link href={`/game/${g.slug}`} className="font-display text-lg text-cream no-underline hover:text-brass">{g.title}</Link>
-        <FavoriteButton slug={g.slug} size="sm" />
+        {favorites && <FavoriteButton slug={g.slug} initial={favorites.has(g.slug)} size="sm" />}
       </div>
       <span className="text-xs text-cream/80">on {base} · {g.plays} plays</span>
       <p className="line-clamp-2 text-sm text-cream/80">{g.explanation}</p>
@@ -48,7 +48,7 @@ function GameCard({ g }: { g: LibGame }) {
   );
 }
 
-function ProfileSection({ title, games, empty }: { title: string; games: LibGame[]; empty: string }) {
+function ProfileSection({ title, games, empty, favorites }: { title: string; games: LibGame[]; empty: string; favorites: Set<string> | null }) {
   return (
     <section className="flex flex-col gap-3">
       <h2 className="plaque-header text-sm text-brass">{title}</h2>
@@ -57,7 +57,7 @@ function ProfileSection({ title, games, empty }: { title: string; games: LibGame
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
           {games.map((g) => (
-            <GameCard key={g.slug} g={g} />
+            <GameCard key={g.slug} g={g} favorites={favorites} />
           ))}
         </div>
       )}
@@ -68,6 +68,7 @@ function ProfileSection({ title, games, empty }: { title: string; games: LibGame
 function ProfileBody({ id, isMe }: { id: string; isMe: boolean }) {
   const [profile, setProfile] = useState<Profile | null | undefined>(undefined);
   const [copied, setCopied] = useState(false);
+  const favorites = useFavorites();
 
   useEffect(() => {
     let cancelled = false;
@@ -139,14 +140,13 @@ function ProfileBody({ id, isMe }: { id: string; isMe: boolean }) {
         ))}
       </section>
 
-      <ProfileSection title={isMe ? "Games you've invented" : "Invented games"} games={profile.createdGames} empty="No games invented yet." />
-      <ProfileSection title="Favorites" games={profile.favorites} empty="No favorites yet." />
+      <ProfileSection title={isMe ? "Games you've invented" : "Invented games"} games={profile.createdGames} empty="No games invented yet." favorites={favorites} />
+      <ProfileSection title="Favorites" games={profile.favorites} empty="No favorites yet." favorites={favorites} />
     </>
   );
 }
 
-export default function ProfilePage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = use(params);
+export function ProfileView({ id }: { id: string }) {
   const isMe = useIsPlayerId(id);
 
   return (

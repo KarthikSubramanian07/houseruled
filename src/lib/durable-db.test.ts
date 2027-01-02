@@ -8,7 +8,7 @@ import {
   getProfile,
   listCustomGames,
   saveCustomGame,
-  toggleFavorite,
+  setFavorite,
   upsertProfile,
   type LibraryEnv,
 } from "./library";
@@ -186,13 +186,14 @@ describe("library queries on the durable store", () => {
     expect(game).toMatchObject({ title: "Twos Wild", ruleTexts: ["Twos are wild"], plays: 2, creatorId: "p1", creatorName: "Ada" });
     await expect(getCustomGame(env, "nope")).resolves.toBeNull();
 
-    await expect(toggleFavorite(env, "p2", older.slug)).resolves.toEqual({ favorited: true });
+    await expect(setFavorite(env, "p2", older.slug)).resolves.toEqual({ favorited: true });
+    await expect(setFavorite(env, "p2", older.slug, true)).resolves.toEqual({ favorited: true });
     await expect(favoriteSlugs(env, "p2")).resolves.toEqual([older.slug]);
     await upsertProfile(env, "p2", "Grace");
     const fan = await getProfile(env, "p2");
     expect(fan?.name).toBe("Grace");
     expect(fan?.favorites.map((g) => g.slug)).toEqual([older.slug]);
-    await expect(toggleFavorite(env, "p2", older.slug)).resolves.toEqual({ favorited: false });
+    await expect(setFavorite(env, "p2", older.slug)).resolves.toEqual({ favorited: false });
     await expect(favoriteSlugs(env, "p2")).resolves.toEqual([]);
 
     const creator = await getProfile(env, "p1");
