@@ -2,6 +2,10 @@
 // data lives in the LibraryDO Durable Object's SQLite storage; `env.DB` is a
 // prepared-statement handle onto it (see src/lib/durable-db.ts). Identity is the player's id (anonymous localStorage id today, Google-auth
 // id later - same column). Profiles are public and queryable by id.
+
+import { BASE_GAMES, MAX_RULES, MAX_RULE_LENGTH } from "./ai/gamegen";
+import type { RateLimiter } from "./ratelimit";
+
 // Minimal shapes of that handle - just what the queries below use.
 
 export interface LibraryStatement {
@@ -15,6 +19,7 @@ export interface LibraryDB {
 }
 export interface LibraryEnv {
   DB?: LibraryDB;
+  LIMITER?: RateLimiter;
 }
 
 export interface CustomGame {
@@ -170,9 +175,10 @@ export async function saveCustomGame(
   game: { name: string; baseGame: string; ruleTexts: string[]; explanation: string; creatorId?: string; creatorName?: string },
 ): Promise<{ ok: true; slug: string } | { ok: false; error: string }> {
   if (!env.DB) return { ok: false, error: "Library isn't configured." };
+  if (!BASE_GAMES.includes(game.baseGame)) return { ok: false, error: "Unknown base game." };
   const slug = slugify(game.name);
   const id = crypto.randomUUID();
-  const ruleset = JSON.stringify({ ruleTexts: game.ruleTexts.slice(0, 8) });
+  const ruleset = JSON.stringify({ ruleTexts: game.ruleTexts.slice(0, MAX_RULES).map((r) => r.slice(0, MAX_RULE_LENGTH)) });
   try {
     if (game.creatorId && game.creatorName) await upsertProfile(env, game.creatorId, game.creatorName);
     await env.DB.prepare(

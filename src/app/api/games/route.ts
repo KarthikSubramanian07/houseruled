@@ -1,6 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { saveCustomGame, listCustomGames, favoriteSlugs, authorizeWrite, type LibraryEnv } from "@/lib/library";
 import { authorizeResponse } from "@/lib/auth";
+import { takeCall, clientIp, tooMany } from "@/lib/ratelimit";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +45,8 @@ export async function POST(request: Request): Promise<Response> {
   const secret = typeof body.secret === "string" ? body.secret : "";
   if (!name || !baseGame) return Response.json({ ok: false, error: "Missing name or base game." }, { status: 400 });
   const e = env();
+  const rl = await takeCall(e, "save", clientIp(request));
+  if (!rl.ok) return tooMany(rl.retryAfter);
   // If the game claims a creator, the caller must own that id.
   if (creatorId) {
     const denied = authorizeResponse(await authorizeWrite(e, creatorId, secret));

@@ -12,7 +12,9 @@ export interface GeneratedGame {
 }
 export type GenResult = { ok: true; game: GeneratedGame } | { ok: false; error: string };
 
-const BASE_GAMES = ["war", "gofish", "oldmaid", "crazyeights", "blackjack"];
+export const MAX_RULES = 6;
+export const MAX_RULE_LENGTH = 200;
+export const BASE_GAMES = ["war", "gofish", "oldmaid", "crazyeights", "blackjack"];
 const DEFAULT_MODEL = "llama-3.3-70b-versatile";
 
 const SYSTEM_PROMPT = `You are a card-game designer. Turn a short description into a custom game built on ONE of these base games:
@@ -85,8 +87,8 @@ export async function generateGame(description: string, env: AIEnv): Promise<Gen
   if (baseGame === "crazyeights" && Array.isArray(parsed.ruleTexts)) {
     ruleTexts = (parsed.ruleTexts as unknown[])
       .filter((r): r is string => typeof r === "string" && r.trim().length > 0)
-      .map((r) => r.trim().slice(0, 200))
-      .slice(0, 6);
+      .map((r) => r.trim().slice(0, MAX_RULE_LENGTH))
+      .slice(0, MAX_RULES);
   }
 
   return { ok: true, game: { name, baseGame, ruleTexts, explanation } };

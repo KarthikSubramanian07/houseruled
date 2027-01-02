@@ -155,6 +155,16 @@ describe("durableDatabase", () => {
 });
 
 describe("library queries on the durable store", () => {
+  it("saves only games built on a known base, with at most six short rules", async () => {
+    const { env } = setup();
+    const game = { name: "Big", baseGame: "crazyeights", ruleTexts: Array<string>(9).fill("x".repeat(5000)), explanation: "" };
+    await expect(saveCustomGame(env, { ...game, baseGame: "not-a-game" })).resolves.toMatchObject({ ok: false });
+    await expect(saveCustomGame(env, game)).resolves.toMatchObject({ ok: true });
+    const [saved, ...rest] = await listCustomGames(env);
+    expect(rest).toEqual([]);
+    expect(saved.ruleTexts).toEqual(Array(6).fill("x".repeat(200)));
+  });
+
   it("covers the save → list → favorite → profile → plays flow", async () => {
     const { env } = setup();
     await expect(authorizeWrite(env, "p1", "s3cret")).resolves.toEqual({ status: "ok" });
